@@ -103,10 +103,14 @@ def build_angle_database():
         t = math.atan2(b, -a)
         angles.append(((t + 2*math.pi) % (2*math.pi), b, a, c))
     
+    # The four axes, where a triple has shrunk to (1, 0, 1)
+    for i in range(4):
+        angles.append((i * math.pi / 2, 1, 0, 1))
+
     # Deduplicate by angle (keep closest triple)
     seen = {}
     for theta, a, b, c in angles:
-        th = (theta + 2*math.pi) % (2*math.pi)
+        th = round((theta + 2*math.pi) % (2*math.pi), 12)
         if th not in seen or c < seen[th][1]:
             seen[th] = (th, c)
     
@@ -124,39 +128,23 @@ def q4_12_decode(raw):
 def generate_table(n_entries=1024):
     """Generate the snap LUT: list of (snapped_q4_12, triple_c, margin_q4_12)."""
     db = build_angle_database()
-    db_angles = [entry[0] for entry in db]
-    db_cs = [entry[1] for entry in db]
     
     table = []
     for i in range(n_entries):
         angle = (2 * math.pi * i) / n_entries
         
-        # Find nearest triple angle (binary search)
-        lo, hi = 0, len(db_angles) - 1
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if db_angles[mid] < angle:
-                lo = mid + 1
-            else:
-                hi = mid
-        
-        # Check lo and lo-1
-        best_idx = lo
-        best_dist = abs(db_angles[lo] - angle)
-        if lo > 0:
-            d = abs(db_angles[lo-1] - angle)
-            if d < best_dist:
-                best_dist = d
-                best_idx = lo - 1
-        
-        snapped_angle = db_angles[best_idx]
-        triple_c = db_cs[best_idx]
-        margin = best_dist
+        # Find the nearest triple angle, the short way around the circle
+        def distance(entry):
+            d = abs(entry[0] - angle)
+            return min(d, 2 * math.pi - d)
+
+        snapped_angle, triple_c = min(db, key=distance)
+        margin = distance((snapped_angle, triple_c))
         
         table.append((
             q4_12_encode(snapped_angle),
             triple_c,
-            q4_12_encode(margin * 4096)  # margin in Q4.12 (as fraction of full range)
+            q4_12_encode(margin)
         ))
     
     return table
@@ -213,30 +201,16 @@ def write_margin_hex(table, filename="snap_margin.hex"):
         for snapped, tc, margin in table:
             f.write(f"{margin:04X}\n")
 
-def write_addr_angle_map(filename="snap_addr_map.txt"):
-    """Write a debug mapping of address → angle for verification."""
-    with open(filename, "w") as f:
-        for i in range(1024):
-            angle = (2 * math.pi * i) / 1024
-            f.write(f"{i:4d} -> {angle:.6f} rad ({math.degrees(angle):.2f} deg)\n")
+def main():
+    """Write all three files into the current folder."""
+    table = generate_table(1024)
+    with open("snap_lut.hex", "w") as f:
+        write_hex(table, f)
+    write_c_header(table, "snap_lut.h")
+    write_margin_hex(table, "snap_margin.hex")
+    margins = [m for _, _, m in table]
+    print(f"Largest distance to a triple: {max(margins) / 4096:.4f} rad", file=sys.stderr)
+
 
 if __name__ == "__main__":
-    print("Generating snap LUT (1024 entries)...", file=sys.stderr)
-    table = generate_table(1024)
-    
-    # Hex to stdout
-    write_hex(table)
-    
-    # C header
-    write_c_header(table, filename="/tmp/fpga-snap/snap_lut.h")
-    
-    # Margin hex
-    write_margin_hex(table, filename="/tmp/fpga-snap/snap_margin.hex")
-    
-    # Debug map
-    write_addr_angle_map(filename="/tmp/fpga-snap/snap_addr_map.txt")
-    
-    # Stats
-    margins = [m for _, _, m in table]
-    print(f"Done. Min margin: {min(margins)}, Max margin: {max(margins)}", file=sys.stderr)
-    print(f"Files: snap_lut.hex (stdout), snap_lut.h, snap_margin.hex, snap_addr_map.txt", file=sys.stderr)
+    main()
