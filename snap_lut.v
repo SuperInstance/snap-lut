@@ -15,7 +15,8 @@ module snap_lut #(
     input  wire [ADDR_W-1:0]   addr,
     output reg  [DATA_W-1:0]   snapped,
     output reg  [15:0]         triple_c,
-    output reg                  in_band
+    output reg                  in_band,
+    output wire [15:0]         margin
 );
 
     // Combined snap+triple RAM: 1024×32 = 2 BRAM blocks
@@ -42,6 +43,8 @@ module snap_lut #(
         ram_dout    <= snap_ram[addr];
         margin_dout <= margin_ram[addr];
     end
+
+    assign margin = margin_dout;
 
     // Deadband threshold: ~0.05 radians in Q4.12 ≈ 205
     localparam [15:0] DEADBAND = 16'd205;

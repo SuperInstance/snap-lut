@@ -1,6 +1,6 @@
 // constraint_snap_top.v — Top-level constraint snap module
 // Takes raw angle → snaps to nearest Pythagorean triple angle
-// Pipelined: 2 clock cycles latency, 1 cycle per lookup throughput
+// Pipelined: 3 clock cycles latency, 1 cycle per lookup throughput
 //
 // Input:  16-bit angle (Q4.12 fixed point, 0..2π ≈ 0..25736)
 // Output: snapped angle, is_safe flag, margin value
@@ -31,19 +31,20 @@ module constraint_snap_top #(
 
     // ── Stage 1: Convert angle to BRAM address ──
     // angle_in is Q4.12, range 0..25736 (2π)
-    // BRAM address: top 10 bits of angle_in
-    // Mapping: addr = angle_in[15:6] for 1024 entries
+    // BRAM address: angle_in * 1024 / 25736
     reg [ADDR_W-1:0] addr_reg;
     reg              valid_reg;
+    wire [31:0]      scaled = angle_in * 32'd20861 + 32'd262144;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             addr_reg  <= {ADDR_W{1'b0}};
             valid_reg <= 1'b0;
         end else if (angle_valid) begin
-            // Scale: angle range 0..25736 → address 0..1023
-            // Simple: take top 10 bits
-            addr_reg  <= angle_in[15:6];
+            // 0..25736 is once around, and once around is 1024 entries.
+            // 20861/2^19 = 1024/25736 to 1 part in 80,000; half is added
+            // to take the nearest entry. A full turn comes back to entry 0.
+            addr_reg  <= scaled[28:19];
             valid_reg <= 1'b1;
         end else begin
             valid_reg <= 1'b0;
@@ -54,6 +55,12 @@ module constraint_snap_top #(
     wire [DATA_W-1:0] bram_snapped;
     wire [15:0]       bram_triple_c;
     wire               bram_in_band;
+    wire [15:0]       bram_margin;
+    reg               valid_ram;   // the RAM takes a clock of its own
+
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) valid_ram <= 1'b0;
+        else        valid_ram <= valid_reg;
 
     snap_lut #(
         .ADDR_W(ADDR_W),
@@ -63,12 +70,14 @@ module constraint_snap_top #(
         .addr(addr_reg),
         .snapped(bram_snapped),
         .triple_c(bram_triple_c),
-        .in_band(bram_in_band)
+        .in_band(bram_in_band),
+        .margin(bram_margin)
     );
 
     // ── Stage 3: Output registration ──
     reg [DATA_W-1:0]   snapped_r;
     reg [15:0]         triple_c_r;
+    reg [15:0]         margin_r;
     reg                safe_r;
     reg                valid_r;
 
@@ -76,13 +85,15 @@ module constraint_snap_top #(
         if (!rst_n) begin
             snapped_r  <= {DATA_W{1'b0}};
             triple_c_r <= 16'd0;
+            margin_r   <= 16'd0;
             safe_r     <= 1'b0;
             valid_r    <= 1'b0;
         end else begin
             snapped_r  <= bram_snapped;
             triple_c_r <= bram_triple_c;
+            margin_r   <= bram_margin;
             safe_r     <= bram_in_band;
-            valid_r    <= valid_reg;
+            valid_r    <= valid_ram;
         end
     end
 
@@ -90,7 +101,7 @@ module constraint_snap_top #(
     assign snapped_angle = snapped_r;
     assign triple_c      = triple_c_r;
     assign is_safe       = safe_r;
-    assign margin        = 16'd0;  // Margin available via margin_ram in snap_lut
+    assign margin        = margin_r;
     assign result_valid  = valid_r;
 
 endmodule

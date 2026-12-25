@@ -4,6 +4,6 @@
 read_verilog snap_lut.v
 read_verilog constraint_snap_top.v
 
-synth_ice40 -top constraint_snap_top -json constraint_snap_top.json
+synth_ice40 -dsp -top constraint_snap_top -json constraint_snap_top.json
 
 stat
